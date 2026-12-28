@@ -1,0 +1,84 @@
+x-app: &app
+  build: .
+  image: tool-gateway:dev
+
+# The database password below is for local development only.
+x-postgres: &postgres
+  image: postgres:17
+  environment:
+    POSTGRES_USER: gateway
+    POSTGRES_PASSWORD: gateway
+    POSTGRES_DB: gateway
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+
+services:
+  db:
+    <<: *postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # Without these health checks, "up --wait" returns before the servers accept requests.
+  stubs:
+    <<: *app
+    command: uvicorn stubs.main:app --host 0.0.0.0 --port 9000
+    ports:
+      - "9000:9000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  gateway:
+    <<: *app
+    command: sh -c "python -m app.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      DATABASE_URL: postgresql://gateway:gateway@db:5432/gateway
+      TOOL_TIMEOUT_SECONDS: ${TOOL_TIMEOUT_SECONDS:-5}
+      RETRY_MAX_ATTEMPTS: ${RETRY_MAX_ATTEMPTS:-3}
+      RETRY_BASE_DELAY_SECONDS: ${RETRY_BASE_DELAY_SECONDS:-0.25}
+      RETRY_MAX_DELAY_SECONDS: ${RETRY_MAX_DELAY_SECONDS:-5}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-10}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      LEASE_MARGIN_SECONDS: ${LEASE_MARGIN_SECONDS:-2.5}
+      SWEEP_INTERVAL_SECONDS: ${SWEEP_INTERVAL_SECONDS:-1}
+    depends_on:
+      db:
+        condition: service_healthy
+      stubs:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  # Tests get their own throwaway Postgres, so they never touch the data in "db".
+  db-test:
+    <<: *postgres
+    profiles: ["test"]
+    tmpfs:
+      - /var/lib/postgresql/data
+
+  tests:
+    <<: *app
+    profiles: ["test"]
+    command: pytest
+    environment:
+      DATABASE_URL: postgresql://gateway:gateway@db-test:5432/gateway
+    depends_on:
+      db-test:
+        condition: service_healthy
+
+volumes:
+  pgdata:
