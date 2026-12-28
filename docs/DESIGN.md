@@ -72,3 +72,29 @@ Size → permission → schema → input filters → admission (key, rate limit,
 - **Order after 1–6:** 8, 7, 12, 11, 10, 9, 13, cutting from the end if time runs out. Filters go first: most points, and each is proven alone.
 - **Real authentication:** agents are identified by a header, which can be faked.
 - **A real LLM agent or a UI:** a small script plays the agent.
+
+## Changes during the day
+
+- **No `call_attempts` table.** Crash recovery only needs to know how many attempts were made and whether the last one was still in flight. Two columns on `calls` hold that, so I dropped the table.
+- **Backoff jitter.** Half of each wait is fixed and half is random, so a test can prove the wait grows.
+- **A crash between two attempts is not "unknown".** The last attempt's answer was recorded, so any tool may be retried.
+- **Refused calls are audited without their input.** It was never accepted, and it may be huge or hostile.
+- **Repeated requests add no audit record.** They run nothing and create no call.
+
+## What I've proven
+
+| Feature | Points | Proof |
+|---|---|---|
+| 1 Tool registry | 4 | `tests/test_registry.py`. Tools are registered, replaced, listed and still there after a restart. Input that fails the schema gets a 422 naming the wrong field, and the stub's counter shows the tool was never called. |
+
+| 2 Policy engine | 10 | `tests/test_policy.py`. An agent without permission gets a 403 and the tool is never called. With 50 calls at the same moment, exactly 10 get through and 40 get a 429. The limit is still right after a restart, and a control test shows that a count-then-insert limiter fails under the same load. |
+
+| 3 Idempotency | 10 | `tests/test_idempotency.py`. A repeated key gets the same bytes back and the tool runs once: after the call finished, while it is still running, and for 20 requests at the same moment. The same key with different input is refused with a 422. |
+
+| 4 Retries | 6 | `tests/test_retries.py`. Two failures then a success take three attempts with a growing wait. A tool that keeps failing is given up after three attempts, a 4xx is not retried, and a slow tool times out while other requests are still answered. After a timeout, a tool that recognises repeats is sent the same call ID and does the work once; one that doesn't stops with `outcome_unknown`. |
+
+| 5 Crash safety | 10 | `tests/test_crash.py`. A gateway process is killed mid-call. After the restart the call reaches a final state: a tool that recognises repeats is sent the same call ID and does the work once; one that doesn't ends as `outcome_unknown` and gets no second request. A live call is never taken over, including one that retries for longer than a lease. |
+
+| 6 Tamper-evident audit log | 10 | `tests/test_audit.py`. A row edited straight in Postgres is reported as `edited`, even if its hash was recalculated. A deleted row is reported as `missing`, and so are deleted newest rows. Fifty calls at the same moment make one unbroken chain. Emails and phone numbers are masked before a record is stored. |
+
+Features 7–13 are not built yet.
