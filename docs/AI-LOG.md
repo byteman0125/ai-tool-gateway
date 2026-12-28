@@ -1,0 +1,62 @@
+# AI log
+
+Where the AI got something wrong or took an approach I rejected, how I caught it, and
+what I changed. The brief asks for this; it is also how I keep ownership of code the AI
+wrote. I own whether the code is correct, not the AI.
+
+I add an entry, and a commit, as I catch each thing — so this file grows through the
+build rather than being written at the end.
+
+**How I caught things, in order of how much I trust each:**
+
+1. **A failing test** — the strongest signal. The entry names the test.
+2. **A small simulation or local check** — a throwaway script, no gateway or database, run
+   to settle a number before committing to it.
+3. **Reading the source or the docs** — Postgres, HTTPX, FastAPI behaviour the AI asserted
+   but got wrong, checked against the primary source.
+4. **Review** — I read the diff and the approach did not match the spec or would not hold
+   under load, a crash or hostile input.
+
+## Summary
+
+| # | Area | What the AI did | How I caught it | Trust |
+|---|---|---|---|---|
+| 1 | Rate limit | Reached for a fixed-window counter | Simulation: lets 20 through around a reset | Simulation |
+
+---
+
+## 1. Fixed-window rate limiter lets double the limit through
+
+**Area:** Feature 2, rate limit · **Caught by:** simulation
+
+The first limiter the AI offered was a per-minute counter that resets on the minute. It is
+the obvious choice and it is wrong for an *exact* limit: 10 calls in the last second of one
+minute and 10 in the first second of the next is 20 in a 60-second window.
+
+I settled it with a small simulation rather than an argument: a burst crossing the reset
+boundary admitted up to 20. A token bucket admitted ~19. Only a **sliding-window log** —
+the last 10 admitted timestamps per agent-tool pair — never exceeded 10.
+
+**Changed:** switched to the timestamp-log design. At a limit of 10 the "log" is ten
+timestamps, so the usual memory objection to it does not apply.
+
+**Proven by:** `tests/test_policy.py` — 50 simultaneous calls give exactly 10 success / 40 × 429,
+including the boundary case.
+
+---
+
+## Template for new entries (features 7–13 as I build them)
+
+```
+## N. One-line title of what went wrong
+
+**Area:** Feature X, <area> · **Caught by:** test | simulation | docs | review
+
+What the AI produced or proposed, in two or three sentences.
+
+How I caught it — name the test, the script, the doc, or what I saw in review.
+
+**Changed:** what I did instead, and the trade-off if there is one.
+
+**Proven by:** the test that now covers it (or "not yet proven" if it isn't).
+```
