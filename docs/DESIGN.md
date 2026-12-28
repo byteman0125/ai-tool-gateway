@@ -86,15 +86,10 @@ Size → permission → schema → input filters → admission (key, rate limit,
 | Feature | Points | Proof |
 |---|---|---|
 | 1 Tool registry | 4 | `tests/test_registry.py`. Tools are registered, replaced, listed and still there after a restart. Input that fails the schema gets a 422 naming the wrong field, and the stub's counter shows the tool was never called. |
-
 | 2 Policy engine | 10 | `tests/test_policy.py`. An agent without permission gets a 403 and the tool is never called. With 50 calls at the same moment, exactly 10 get through and 40 get a 429. The limit is still right after a restart, and a control test shows that a count-then-insert limiter fails under the same load. |
-
 | 3 Idempotency | 10 | `tests/test_idempotency.py`. A repeated key gets the same bytes back and the tool runs once: after the call finished, while it is still running, and for 20 requests at the same moment. The same key with different input is refused with a 422. |
-
 | 4 Retries | 6 | `tests/test_retries.py`. Two failures then a success take three attempts with a growing wait. A tool that keeps failing is given up after three attempts, a 4xx is not retried, and a slow tool times out while other requests are still answered. After a timeout, a tool that recognises repeats is sent the same call ID and does the work once; one that doesn't stops with `outcome_unknown`. |
-
 | 5 Crash safety | 10 | `tests/test_crash.py`. A gateway process is killed mid-call. After the restart the call reaches a final state: a tool that recognises repeats is sent the same call ID and does the work once; one that doesn't ends as `outcome_unknown` and gets no second request. A live call is never taken over, including one that retries for longer than a lease. |
-
 | 6 Tamper-evident audit log | 10 | `tests/test_audit.py`. A row edited straight in Postgres is reported as `edited`, even if its hash was recalculated. A deleted row is reported as `missing`, and so are deleted newest rows. Fifty calls at the same moment make one unbroken chain. Emails and phone numbers are masked before a record is stored. |
 
 Features 7–13 are not built yet.
