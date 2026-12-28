@@ -6,10 +6,11 @@ def longest_delay(retry_number: int, base: float, cap: float) -> float:
 def backoff_delay(retry_number: int, base: float, cap: float, random_value: float) -> float:
     """How long to wait before a retry. random_value is between 0 and 1.
 
-    A fully random wait, anywhere from 0 up to the exponential cap, so that many callers
-    that failed at once do not all retry at the same instant.
+    Half of the wait is fixed and half is random. The fixed half guarantees a growing
+    pause; the random half stops many callers from retrying at the same instant.
     """
-    return random_value * longest_delay(retry_number, base, cap)
+    longest = longest_delay(retry_number, base, cap)
+    return longest / 2 + random_value * longest / 2
 
 
 def longest_total_delay(max_attempts: int, base: float, cap: float) -> float:
