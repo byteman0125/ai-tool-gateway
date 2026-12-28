@@ -25,6 +25,7 @@ build rather than being written at the end.
 | 2 | Rate limit | `SELECT … FOR UPDATE` then count | Review: no row to lock for a new pair, so the first burst races | Review |
 | 3 | Rate limit | Used `now()` in the limiter SQL | Read Postgres docs: `now()` is fixed at txn start | Docs |
 | 4 | Crash safety | Proposed a separate `call_attempts` table | Review: recovery only needs a count + in-flight flag | Review |
+| 5 | Audit chain | Masked personal data after hashing | Review: changes the bytes, so verification fails | Review |
 
 ---
 
@@ -90,6 +91,21 @@ Less to keep consistent after a crash.
 
 **Note:** this is a scope/design call, not a bug the AI shipped — recorded here because the
 live session will ask why the schema looks the way it does.
+
+## 5. Masking after hashing breaks the audit chain
+
+**Area:** Feature 6, audit chain · **Caught by:** review
+
+The AI's first pass hashed the audit record and then masked personal data in the stored copy.
+That changes the bytes between what was hashed and what is stored, so `/audit/verify` would
+report every masked row as tampered.
+
+**Changed:** mask first, then hash the exact text that is stored. The hash covers the masked
+bytes, so verification matches. (Related: the raw, unmasked input stays in `calls` because a
+crash re-send needs it; only the masked copy goes in the audit log.)
+
+**Proven by:** `tests/test_audit.py` — emails and phone numbers are masked, and a 50-call
+chain still verifies clean.
 
 ---
 
