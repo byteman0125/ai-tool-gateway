@@ -22,6 +22,7 @@ build rather than being written at the end.
 | # | Area | What the AI did | How I caught it | Trust |
 |---|---|---|---|---|
 | 1 | Rate limit | Reached for a fixed-window counter | Simulation: lets 20 through around a reset | Simulation |
+| 2 | Rate limit | `SELECT … FOR UPDATE` then count | Review: no row to lock for a new pair, so the first burst races | Review |
 
 ---
 
@@ -42,6 +43,23 @@ timestamps, so the usual memory objection to it does not apply.
 
 **Proven by:** `tests/test_policy.py` — 50 simultaneous calls give exactly 10 success / 40 × 429,
 including the boundary case.
+
+## 2. `FOR UPDATE` races on the first-ever call
+
+**Area:** Feature 2, rate limit · **Caught by:** review
+
+The AI's concurrency fix was "lock the row, then count." `SELECT … FOR UPDATE` only locks
+rows that already exist. For a brand-new agent-tool pair there is no row to lock, so the
+first simultaneous burst all sees nothing and all proceeds — the exact race the lock was
+meant to stop.
+
+**Changed:** do the check and the record as a single `INSERT … ON CONFLICT DO UPDATE`
+(upsert) whose `WHERE` admits or refuses. The insert-or-update is atomic even with no prior
+row, and a request that waited for the lock re-evaluates its condition against the newest row.
+
+**Proven by:** `tests/test_policy.py` — the 50-at-once test runs against a *brand-new* pair,
+and a deliberately naive count-then-insert limiter is included as a control that fails the
+same test.
 
 ---
 
