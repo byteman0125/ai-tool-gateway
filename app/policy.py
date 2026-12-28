@@ -11,20 +11,20 @@ AgentId = Annotated[str, Path(min_length=1, max_length=128)]
 # Sliding window. A call is admitted only if fewer than $3 calls were admitted, or the
 # $3-th most recent one is at least $4 seconds old. The check and the update are one
 # statement that locks the row, so simultaneous requests are decided one at a time.
-# One locked statement checks and records the call; now() stamps the admission.
+# clock_timestamp() is the real time; now() would be the time the transaction started.
 ADMIT_SQL = """
 INSERT INTO rate_limit_state AS state (agent_id, tool_name, hits)
-VALUES ($1, $2, ARRAY[now()])
+VALUES ($1, $2, ARRAY[clock_timestamp()])
 ON CONFLICT (agent_id, tool_name) DO UPDATE
-    SET hits = (now() || state.hits)[1:$3::int]
+    SET hits = (clock_timestamp() || state.hits)[1:$3::int]
     WHERE state.hits[$3::int] IS NULL
-       OR state.hits[$3::int] <= now() - make_interval(secs => $4::float8)
+       OR state.hits[$3::int] <= clock_timestamp() - make_interval(secs => $4::float8)
 RETURNING true
 """
 
 RETRY_AFTER_SQL = """
 SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
-           hits[$3::int] + make_interval(secs => $4::float8) - now())))::int
+           hits[$3::int] + make_interval(secs => $4::float8) - clock_timestamp())))::int
 FROM rate_limit_state
 WHERE agent_id = $1 AND tool_name = $2
 """
