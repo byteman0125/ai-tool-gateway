@@ -1,4 +1,3 @@
-from datetime import timedelta
 from typing import Annotated, Any
 
 import asyncpg
@@ -9,14 +8,25 @@ from app.errors import ApiError
 
 AgentId = Annotated[str, Path(min_length=1, max_length=128)]
 
-# Sliding window. Lock the agent-tool row, drop admissions older than the window, and if
-# fewer than the limit remain, record now() as a fresh admission.
-LOCK_SQL = "SELECT hits FROM rate_limit_state WHERE agent_id = $1 AND tool_name = $2 FOR UPDATE"
-RECORD_SQL = """
+# Sliding window. A call is admitted only if fewer than $3 calls were admitted, or the
+# $3-th most recent one is at least $4 seconds old. The check and the update are one
+# statement that locks the row, so simultaneous requests are decided one at a time.
+# One locked statement checks and records the call; now() stamps the admission.
+ADMIT_SQL = """
 INSERT INTO rate_limit_state AS state (agent_id, tool_name, hits)
 VALUES ($1, $2, ARRAY[now()])
 ON CONFLICT (agent_id, tool_name) DO UPDATE
     SET hits = (now() || state.hits)[1:$3::int]
+    WHERE state.hits[$3::int] IS NULL
+       OR state.hits[$3::int] <= now() - make_interval(secs => $4::float8)
+RETURNING true
+"""
+
+RETRY_AFTER_SQL = """
+SELECT GREATEST(1, CEIL(EXTRACT(EPOCH FROM
+           hits[$3::int] + make_interval(secs => $4::float8) - now())))::int
+FROM rate_limit_state
+WHERE agent_id = $1 AND tool_name = $2
 """
 
 
@@ -56,13 +66,7 @@ async def take_rate_limit_place(
     connection: asyncpg.Connection, agent_id: str, tool_name: str, limit: int, window_seconds: float
 ) -> int | None:
     """Return None if the call is admitted, or the number of seconds to wait if it is not."""
-    row = await connection.fetchrow(LOCK_SQL, agent_id, tool_name)
-    now = await connection.fetchval("SELECT now()")
-    cutoff = now - timedelta(seconds=window_seconds)
-    recent = [hit for hit in (row["hits"] if row and row["hits"] else []) if hit > cutoff]
-    if len(recent) < limit:
-        await connection.execute(RECORD_SQL, agent_id, tool_name, limit)
+    if await connection.fetchval(ADMIT_SQL, agent_id, tool_name, limit, window_seconds):
         return None
-    oldest = min(recent)
-    wait = (oldest + timedelta(seconds=window_seconds) - now).total_seconds()
-    return max(1, int(wait) + 1)
+    retry_after = await connection.fetchval(RETRY_AFTER_SQL, agent_id, tool_name, limit, window_seconds)
+    return retry_after or 1
