@@ -23,6 +23,7 @@ build rather than being written at the end.
 |---|---|---|---|---|
 | 1 | Rate limit | Reached for a fixed-window counter | Simulation: lets 20 through around a reset | Simulation |
 | 2 | Rate limit | `SELECT … FOR UPDATE` then count | Review: no row to lock for a new pair, so the first burst races | Review |
+| 3 | Rate limit | Used `now()` in the limiter SQL | Read Postgres docs: `now()` is fixed at txn start | Docs |
 
 ---
 
@@ -60,6 +61,20 @@ row, and a request that waited for the lock re-evaluates its condition against t
 **Proven by:** `tests/test_policy.py` — the 50-at-once test runs against a *brand-new* pair,
 and a deliberately naive count-then-insert limiter is included as a control that fails the
 same test.
+
+## 3. `now()` records a waiting call at the wrong time
+
+**Area:** Feature 2, rate limit · **Caught by:** reading the Postgres docs
+
+The AI's limiter statement used `now()` for the admission timestamp. Postgres fixes `now()`
+at the *start of the transaction*, not the moment the row is written. A request that waited
+3 seconds for the row lock would be stamped 3 seconds early, and could then wrongly admit an
+11th call.
+
+**Changed:** use `clock_timestamp()`, which is the real wall-clock time at the moment it runs.
+
+**Proven by:** `tests/test_policy.py` — hold the row lock for ~3 s while a call waits; the
+stored time is *after* the lock was released.
 
 ---
 
