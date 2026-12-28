@@ -24,6 +24,7 @@ build rather than being written at the end.
 | 1 | Rate limit | Reached for a fixed-window counter | Simulation: lets 20 through around a reset | Simulation |
 | 2 | Rate limit | `SELECT … FOR UPDATE` then count | Review: no row to lock for a new pair, so the first burst races | Review |
 | 3 | Rate limit | Used `now()` in the limiter SQL | Read Postgres docs: `now()` is fixed at txn start | Docs |
+| 4 | Crash safety | Proposed a separate `call_attempts` table | Review: recovery only needs a count + in-flight flag | Review |
 
 ---
 
@@ -75,6 +76,20 @@ at the *start of the transaction*, not the moment the row is written. A request 
 
 **Proven by:** `tests/test_policy.py` — hold the row lock for ~3 s while a call waits; the
 stored time is *after* the lock was released.
+
+## 4. A `call_attempts` table that nothing needed
+
+**Area:** Feature 5, crash safety · **Caught by:** review
+
+The AI modelled every retry attempt as its own row in a `call_attempts` table. Reviewing
+what crash recovery actually reads, it only needs two things: how many attempts have been
+made, and whether the last one is still in flight. A whole table and its joins bought nothing.
+
+**Changed:** dropped the table; two columns on `calls` hold the count and the in-flight flag.
+Less to keep consistent after a crash.
+
+**Note:** this is a scope/design call, not a bug the AI shipped — recorded here because the
+live session will ask why the schema looks the way it does.
 
 ---
 
